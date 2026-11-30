@@ -132,7 +132,7 @@ fn animation_for(local: Vec2, relative_speed: f32, crouching: bool, jump: Option
     if local.length() < 0.015 { return (if crouching { "Crouch_Idle_Loop" } else { "Idle_Loop" }, 1.); }
     if local.x.abs() >= local.y.abs() { return (if crouching { "Crouch_Idle_Loop" } else { "Idle_Loop" },1.); }
     let backwards = local.y < -0.015;
-    let clip = if crouching { "Crouch_Fwd_Loop" } else if backwards { "Walk_Loop" } else if relative_speed > 1.01 { "Sprint_Loop" } else if relative_speed >= 0.75 { "Jog_Fwd_Loop" } else { "Walk_Loop" };
+    let clip = if crouching { "Crouch_Fwd_Loop" } else if backwards { "Walk_Loop" } else if relative_speed >= 0.99 { "Sprint_Loop" } else if relative_speed >= 0.75 { "Jog_Fwd_Loop" } else { "Walk_Loop" };
     (clip, if backwards { -relative_speed.clamp(0.35, 1.4) } else { relative_speed.clamp(0.35, 1.4) })
 }
 
@@ -498,7 +498,8 @@ fn advance_virtual_turn(current:f32, turn:&Value, dt:f32, live:bool)->f32 {
 fn world_velocity(local:Vec2,yaw:f32)->Vec3 {
     let looking=Quat::from_rotation_y(yaw)*Vec3::NEG_Z;
     let right=looking.cross(Vec3::Y);
-    (right*local.x+looking*local.y)*2.
+    const FULL_SPEED_MPS: f32 = 4.;
+    (right * local.x + looking * local.y) * FULL_SPEED_MPS
 }
 fn move_avatar(
     launch: Res<Launch>,
@@ -612,14 +613,13 @@ fn move_avatar(
     let world = world_velocity(m,yaw)*if sprint {1.2}else{1.};
     if sprint {t.rotation *= Quat::from_rotation_x(-0.12);}
 
-    let travel=world*time.delta_secs().min(0.05);
+    let travel=world*time.delta_secs();
     t.translation += travel;
     room.distance+=travel.length();
     room.speed = world.length();
     if sprint {room.max_sprint_speed=room.max_sprint_speed.max(room.speed);}else{room.max_walk_speed=room.max_walk_speed.max(room.speed);}
-    let max_output = v["actions"]["settings"]["direction"]["max_output"].as_f64().filter(|v| v.is_finite() && *v > 0.).unwrap_or(1.) as f32;
-    let visual_speed=if sprint {1.2}else{(room.visual_local.length()/max_output).clamp(0.,1.)};
-    (room.clip, room.clip_speed) = animation_for(room.visual_local, visual_speed, v["actions"]["preview"]["crouching"] == true, room.jump.clip());
+    let visual_speed = m.length() * if sprint { 1.2 } else { 1. };
+    (room.clip, room.clip_speed) = animation_for(m, visual_speed, v["actions"]["preview"]["crouching"] == true, room.jump.clip());
     if feet_mode && !room.foot_direct && room.jump.clip().is_none() && v["actions"]["preview"]["crouching"]!=true {
         if let Some(rate)=v["locomotion"]["preview"]["step_rate"].as_f64().filter(|r|r.is_finite() && *r>0.) {
             let nominal=if room.clip=="Walk_Loop" {2.}else{3.};
@@ -943,16 +943,17 @@ mod connection_regressions {
         }
     }
     #[test] fn world_travel_and_facing_are_independent_through_full_turn() {
+        assert!((world_velocity(Vec2::Y * 0.5, 0.).length() - 2.).abs() < 1e-5);
         for step in 0..=72 {
             let yaw=step as f32*std::f32::consts::TAU/72.;
             let f=Quat::from_rotation_y(yaw)*Vec3::NEG_Z;
             let r=f.cross(Vec3::Y);
             for (local,label) in [(Vec2::Y,"Forward"),(-Vec2::Y,"Backward"),(Vec2::X,"Right"),(-Vec2::X,"Left")] {
                 let v=world_velocity(local,yaw);
-                assert!((v.length()-2.).abs()<1e-5);
+                assert!((v.length()-4.).abs()<1e-5);
                 assert_eq!(direction(v.dot(r),v.dot(f)),label);
                 let after=Vec3::ZERO+v*0.25;
-                assert!((after.length()-0.5).abs()<1e-5,"avatar must translate across ground");
+                assert!((after.length()-1.).abs()<1e-5,"avatar must translate across ground");
             }
         }
     }
@@ -1045,7 +1046,7 @@ mod tests {
     fn clip_selection_and_jump_edge() {
         assert_eq!(animation_for(Vec2::Y, 0.3, false, None).0, "Walk_Loop");
         assert_eq!(animation_for(Vec2::Y, 0.6, false, None).0, "Walk_Loop");
-        assert_eq!(animation_for(Vec2::Y, 1.0, false, None).0, "Jog_Fwd_Loop");
+        assert_eq!(animation_for(Vec2::Y, 1.0, false, None).0, "Sprint_Loop");
         let (clip, speed) = animation_for(-Vec2::Y, 0.8, false, None);
         assert_eq!(clip, "Walk_Loop"); assert!(speed < 0.);
         assert_eq!(animation_for(Vec2::ZERO, 0., true, None).0, "Crouch_Idle_Loop");

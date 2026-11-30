@@ -170,7 +170,9 @@ with (OUT / 'isolated-app.log').open('w') as log:
         assert embed['ws_child'] and embed['get_parent']==embed['parent_hwnd'],embed
         assert render['character_loaded'] and render['fixed_ground'],render
         assert {'Forward','Backward','Left','Right'} <= set(render['animations_seen']),render
-        assert abs(render['max_sprint_speed']/render['max_walk_speed']-1.2)<0.02,render
+        assert abs(render['max_walk_speed'] - 4.) < .02, render
+        assert abs(render['max_sprint_speed'] - 4.8) < .02, render
+        assert 'Sprint_Loop' in render['clips_seen'], render
         assert render['distance_m']>1 and abs(render['rotation_degrees'])>350,render
         result={'passed':True,'receiver_checks':checks,'renderer':render,'embedded':True,
                 'physical_sensor_test':False,'game_output_armed':False}

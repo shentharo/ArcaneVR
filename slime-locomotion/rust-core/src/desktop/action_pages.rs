@@ -70,19 +70,24 @@ fn choice(
     changed
 }
 impl ActionPages {
+    fn sync_draft(&mut self, saved: &Value) {
+        if saved.is_object() && (!self.dirty || self.draft == *saved) {
+            self.draft = saved.clone();
+            self.dirty = false;
+        }
+    }
     pub fn movement_deadzone(&mut self, ui: &mut egui::Ui, state: &Value, online: bool, busy: bool, details: bool) -> Option<Value> {
         let saved = &state["actions"]["settings"];
-        if !self.dirty && saved.is_object() { self.draft = saved.clone(); }
+        self.sync_draft(saved);
         if !self.draft.is_object() { ui.label("Waiting for direction settings"); return None; }
         self.dirty |= super::chest_tuning::target(ui, &mut self.draft["direction"], &saved["direction"], &state["actions"]["preview"], state, online, online && state["roles"]["torso"]["fresh"] == true, details);
         if details {
-            ui.label(if self.dirty { "Unsaved deadzone" } else { "Drag orange points to adjust deadzone" });
+            ui.label(if self.dirty { "Unsaved movement settings" } else { "Drag the green handle to set full speed" });
         }
         let mut command = None;
         ui.horizontal(|ui| {
             if ui.add_enabled(online && !busy && self.dirty, egui::Button::new("Apply & stop").fill(ORANGE)).clicked() {
                 command = Some(json!({"command":"actions_settings","settings":self.draft}));
-                self.dirty = false;
             }
             if self.dirty && ui.button("Discard").clicked() { self.draft = saved.clone(); self.dirty = false; }
         });
@@ -97,9 +102,7 @@ impl ActionPages {
         busy: bool,
     ) -> Option<Value> {
         let saved = &state["actions"]["settings"];
-        if !self.dirty && saved.is_object() {
-            self.draft = saved.clone();
-        }
+        self.sync_draft(saved);
         if !self.draft.is_object() {
             pages::card(ui, page.name(), |ui| {
                 ui.label("Waiting for action settings from the receiver.");
@@ -130,7 +133,6 @@ impl ActionPages {
                     .clicked()
                 {
                     command = Some(json!({"command":"actions_settings","settings":self.draft}));
-                    self.dirty = false;
                 }
                 if ui.button("Discard draft").clicked() {
                     self.dirty = false;

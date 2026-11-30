@@ -31,18 +31,17 @@ fn reference_slider(ui:&mut egui::Ui,d:&mut Value,key:&str,label:&str,range:std:
 }
 pub(super) fn reference_controls(ui:&mut egui::Ui,d:&mut Value,hmd_ready:bool)->bool {
  let mut changed=false;let fallback=number(&d["max_angle"]);let deg=180./std::f64::consts::PI;
- let dead=number(&d["deadzone"])*deg;
- let backward=number(&d["backward_deadzone_multiplier"]).max(1.);
- changed|=reference_slider(ui,d,"horizontal_max_angle","Horizontal Sensitivity (L/R)",(dead+0.2).max(1.)..=179.,deg,"°",fallback);
- changed|=reference_slider(ui,d,"forward_max_angle","Forward Sensitivity (F/B)",(dead*backward+0.2).max(1.)..=179.,deg,"°",fallback);
+ let [front, back, left, right] = deadzones(d);
+ changed|=reference_slider(ui,d,"horizontal_max_angle","Horizontal Sensitivity (L/R)",(left.max(right)*deg+0.2).max(1.)..=179.,deg,"°",fallback);
+ changed|=reference_slider(ui,d,"forward_max_angle","Forward Sensitivity (F/B)",(front.max(back)*deg+0.2).max(1.)..=179.,deg,"°",fallback);
  changed|=reference_slider(ui,d,"forward_offset","Forward/Back Offset",-30.0..=30.,deg,"°",0.);
  if ui.button("Reset Offset").on_hover_text("Set the manual forward/back offset to zero; learned mounting is preserved.").clicked(){d["forward_offset"]=json!(0.);changed=true;}
  ui.separator();ui.colored_label(ORANGE,"Smoothing");
  changed|=reference_slider(ui,d,"smoothing_ms","Smoothing",0.0..=500.,1.," ms",0.);
  ui.small("Higher = more inertia (less jitter, more lag). 0 ms = instant.");
  ui.separator();ui.colored_label(ORANGE,"Decouple Head Direction");
- ui.add_enabled_ui(hmd_ready,|ui|{if check(ui,d,"decouple","Decouple Head Direction"){if d["decouple"]==true {d["decouple_strength"]=json!(1.);}changed=true;}});
- if !hmd_ready {ui.colored_label(ORANGE,"Connect the headset to use head decoupling.");}
+ ui.add_enabled_ui(hmd_ready || d["decouple"] == true,|ui|{if check(ui,d,"decouple","Decouple Head Direction"){if d["decouple"]==true {d["decouple_strength"]=json!(1.);}changed=true;}});
+ if !hmd_ready {ui.colored_label(ORANGE,"Connect the headset for head decoupling, or switch it off for chest-only movement.");}
  ui.small("Move relative to your chest while looking around. Requires a connected headset.");
  changed
 }
@@ -92,6 +91,11 @@ fn set_deadzone(d:&mut Value, values:&mut [f64;4], index:usize, value:f64) {
  if index>=2 {let other=if index==2 {3}else{2};values[other]=value;d[keys[other]]=json!(value);}
 }
 fn adjusted_angles(preview:&Value,saved:&Value,fresh:bool)->Option<[f64;2]> {if !fresh{return None;}let a=preview["raw_direction_angles"].as_array()?;if a.len()!=2{return None;}let x=a[0].as_f64().filter(|v|v.is_finite())?;let y=a[1].as_f64().filter(|v|v.is_finite())?;Some([x,y-number(&saved["forward_offset"])])}
+// The handle is on the diagonal ray through the ellipse, in input-angle units.
+fn diagonal_full_angle(x: f64, y: f64) -> f64 {
+    std::f64::consts::SQRT_2 / x.recip().hypot(y.recip())
+}
+
 fn fit_rings(d:&mut Value,view:f64)->bool {
  let base=number(&d["max_angle"]);
  let full=d["horizontal_max_angle"].as_f64().unwrap_or(base).max(d["forward_max_angle"].as_f64().unwrap_or(base));
@@ -143,12 +147,28 @@ pub(super) fn target(ui:&mut egui::Ui,d:&mut Value,_saved:&Value,preview:&Value,
  let offsets=[egui::vec2(0.,-1.),egui::vec2(0.,1.),egui::vec2(-1.,0.),egui::vec2(1.,0.)];
  let mut values=deadzones(d);let handle=ui.make_persistent_id("lean_ring_handle");
  let mut points:Vec<_>=(0..4).map(|i|c+offsets[i]*(radius*(values[i]/view) as f32)).collect();
- points.push(c+egui::vec2(0.707,-0.707)*(radius*(full/view) as f32));
+ let diagonal = egui::vec2(1., -1.).normalized();
+ points.push(c + diagonal * (radius * (diagonal_full_angle(full_x, full_y) / view) as f32));
  points.push(c+egui::vec2(0.707,0.707)*(radius*(sprint/view) as f32));
- if response.drag_started(){ui.data_mut(|data|data.remove::<usize>(handle));if let Some(pos)=response.interact_pointer_pos(){let end=if d["sprint_full_forward"]==true{6}else{5};let nearest=(0..end).min_by(|a,b|points[*a].distance(pos).total_cmp(&points[*b].distance(pos))).unwrap();if points[nearest].distance(pos)<26.{ui.data_mut(|data|data.insert_temp(handle,nearest));}}}
- if response.dragged(){if let (Some(pos),Some(index))=(response.interact_pointer_pos(),ui.data(|data|data.get_temp::<usize>(handle))){
+ if response.drag_started(){ui.data_mut(|data|data.remove::<usize>(handle));if let Some(pos)=ui.input(|input| input.pointer.press_origin()){let end=if d["sprint_full_forward"]==true{6}else{5};let nearest=(0..end).min_by(|a,b|points[*a].distance(pos).total_cmp(&points[*b].distance(pos))).unwrap();if points[nearest].distance(pos)<26.{ui.data_mut(|data|data.insert_temp(handle,nearest));}}}
+ if response.dragged() || response.drag_stopped(){if let (Some(pos),Some(index))=(response.interact_pointer_pos(),ui.data(|data|data.get_temp::<usize>(handle))){
   if index<4 {let limit=if index<2{full_y}else{full_x};let value=((pos-c).dot(offsets[index]).max(0.) as f64/radius as f64*view).clamp(0.,(limit-0.003).max(0.));set_deadzone(d,&mut values,index,value);}
-  else if index==4 {let minimum=values.iter().copied().fold(number(&d["deadzone"])*number(&d["backward_deadzone_multiplier"]).max(0.01),f64::max)+0.003;full=((pos-c).length() as f64/radius as f64*view).clamp(minimum,(view*0.9).min(3.14).max(minimum));d["max_angle"]=json!(full);d["forward_max_angle"]=json!(full);d["horizontal_max_angle"]=json!(full);sprint=sprint.max(full);d["sprint_angle"]=json!(sprint);}
+  else if index==4 {
+   let requested = (pos-c).length() as f64 / radius as f64 * view;
+   let min_x = (values[2].max(values[3]) + 0.003).max(0.01);
+   let min_y = (values[0].max(values[1]) + 0.003).max(0.01);
+   let min_scale = (min_x/full_x).max(min_y/full_y);
+   let max_scale = ((view*0.9).min(3.14)/full).max(min_scale.min(1.));
+   let scale = (requested/diagonal_full_angle(full_x,full_y)).clamp(min_scale.min(1.),max_scale);
+   full_x *= scale;
+   full_y *= scale;
+   full = full_x.max(full_y);
+   d["max_angle"]=json!(full);
+   d["forward_max_angle"]=json!(full_y);
+   d["horizontal_max_angle"]=json!(full_x);
+   sprint=sprint.max(full);
+   d["sprint_angle"]=json!(sprint);
+  }
   else {sprint=((pos-c).length() as f64/radius as f64*view).clamp(full,(view*0.9).min(3.14).max(full));d["sprint_angle"]=json!(sprint);}
   changed=true;
  }}
@@ -160,8 +180,8 @@ pub(super) fn target(ui:&mut egui::Ui,d:&mut Value,_saved:&Value,preview:&Value,
  let dead=(0..=128).map(|n|{let a=n as f32*std::f32::consts::TAU/128.;let x=a.cos();let y=a.sin();c+egui::vec2(x*values[if x<0.{2}else{3}] as f32,y*values[if y<0.{0}else{1}] as f32)*radius/view as f32}).collect();p.add(egui::Shape::line(dead,Stroke::new(2.,ORANGE)));
  for i in 0..4 {p.circle_filled(c+offsets[i]*(radius*(values[i]/view) as f32),6.,ORANGE);}
  let green=Color32::from_rgb(93,226,165);let purple=Color32::from_rgb(197,151,255);
- ellipse(d["horizontal_max_angle"].as_f64().unwrap_or(full),d["forward_max_angle"].as_f64().unwrap_or(full),green);
- let fp=c+egui::vec2(0.707,-0.707)*(radius*(full/view) as f32);p.circle_filled(fp,7.,green);p.text(fp+egui::vec2(10.,-9.),egui::Align2::LEFT_BOTTOM,"Full speed",egui::FontId::proportional(12.),green);
+ ellipse(full_x,full_y,green);
+ let fp=c + diagonal * (radius * (diagonal_full_angle(full_x,full_y)/view) as f32);p.circle_filled(fp,7.,green);p.text(fp+egui::vec2(10.,-9.),egui::Align2::LEFT_BOTTOM,"Full speed",egui::FontId::proportional(12.),green);
  if d["sprint_full_forward"]==true {ellipse(sprint,sprint,purple);let sp=c+egui::vec2(0.707,0.707)*(radius*(sprint/view) as f32);p.circle_filled(sp,7.,purple);p.text(sp+egui::vec2(10.,9.),egui::Align2::LEFT_TOP,"Sprint",egui::FontId::proportional(12.),purple);}
  for (offset,label) in [(egui::vec2(48.,-radius-13.),"FORWARD"),(egui::vec2(35.,radius+13.),"BACK"),(egui::vec2(-radius-15.,20.),"L"),(egui::vec2(radius+15.,20.),"R")] {p.text(c+offset,egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(11.),MUTED);}
  if let Some([x,y])=adjusted_angles(preview,_saved,fresh){let vector=egui::vec2((x/view) as f32,-(y/view) as f32);let point=c+vector/vector.length().max(1.)*radius;p.line_segment([c,point],Stroke::new(2.,CYAN));p.circle_filled(point,6.,CYAN);}
@@ -191,6 +211,7 @@ pub(super) fn target(ui:&mut egui::Ui,d:&mut Value,_saved:&Value,preview:&Value,
  let vy=|angle:f64| vertical.center().y-(angle/view).clamp(-1.,1.) as f32*vertical.height()*0.5;
  for angle in [-values[2],values[3]] {let x=hx(angle);p.line_segment([egui::pos2(x,hy-3.),egui::pos2(x,hy+3.)],Stroke::new(2.,ORANGE));}
  for angle in [-values[1],values[0]] {let y=vy(angle);p.line_segment([egui::pos2(vx-3.,y),egui::pos2(vx+3.,y)],Stroke::new(2.,ORANGE));}
+ for angle in [-full_x,full_x] {let x=hx(angle);p.line_segment([egui::pos2(x,hy-3.),egui::pos2(x,hy+3.)],Stroke::new(2.,green));}
  for angle in [-full_y,full_y] {let y=vy(angle);p.line_segment([egui::pos2(vx-3.,y),egui::pos2(vx+3.,y)],Stroke::new(2.,green));}
  if d["sprint_full_forward"]==true {let y=vy(sprint);p.line_segment([egui::pos2(vx-3.,y),egui::pos2(vx+3.,y)],Stroke::new(2.,purple));}
 
@@ -205,7 +226,7 @@ pub(super) fn target(ui:&mut egui::Ui,d:&mut Value,_saved:&Value,preview:&Value,
  ui.small("Bars: signed stick output; 100% is full stick. Thin guides: lean angles on the ring scale (orange deadzone, green full, purple sprint). Sprint is a separate button; game speed depends on the game.");
  if details {ui.horizontal_wrapped(|ui|{for (i,label) in ["F","B","L","R"].into_iter().enumerate(){ui.label(label);let mut angle=values[i].to_degrees();let limit=if i<2{full_y}else{full_x};if ui.add(egui::DragValue::new(&mut angle).range(0.0..=(limit-0.003).max(0.).to_degrees()).speed(0.1).suffix("°")).changed(){set_deadzone(d,&mut values,i,angle.to_radians());changed=true;}}});}
  ui.small("Orange: deadzone (0 speed) · Green: full speed · Purple: sprint. Drag the coloured handles. Shrink FORWARD to bring all rings inward; Apply to save.");
- if details {ui.label(format!("Full speed {:.1}° · Sprint {:.1}°",full.to_degrees(),sprint.to_degrees()));ui.small("Speed rises from zero at the deadzone edge to full speed at the green ring. Sprint cannot be inside full speed. Apply to save.");}
+ if details {ui.label(format!("Full speed L/R {:.1}° · F/B {:.1}° · Sprint {:.1}°",full_x.to_degrees(),full_y.to_degrees(),sprint.to_degrees()));ui.small("Speed rises from zero at the deadzone edge to full speed at the green ring. Sprint cannot be inside full speed. Apply to save.");}
  changed
 }
 
@@ -296,6 +317,37 @@ impl ChestTuning {
   assert!(!shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==18. && c.center!=ring_center)));
   d["sprint_angle"]=json!(40_f64.to_radians());let saved=d.clone();let (_,zoom,changed)=render_target(&mut d,&json!({}),false,600.);
   assert!((zoom-40_f64.to_radians()/0.9).abs()<1e-9);assert!(!changed);assert_eq!(d,saved);
+ }
+ #[test]
+ fn asymmetric_full_speed_handle_tracks_fast_drag_and_release() {
+    let ctx = egui::Context::default();
+    let mut d = user_direction();
+    d["horizontal_max_angle"] = json!(0.26);
+    d["deadzone"] = json!(0.02);
+    let saved = d.clone();
+    let mut frame = |events| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 900.))), events, ..Default::default() };
+        let output = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
+            target(ui, &mut d, &saved, &Value::Null, &Value::Null, false, false, false);
+        }); });
+        let circle = |color| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.fill == color => Some((c.center, c.radius)), _ => None,
+        }).unwrap();
+        (circle(Color32::from_rgb(11,25,37)), circle(Color32::from_rgb(93,226,165)).0)
+    };
+    let ((center, radius), handle) = frame(vec![]);
+    let zoom = (0.26_f64 / 0.9).max(16_f64.to_radians());
+    let axis = (handle - center) * (zoom as f32 / radius);
+    let y = number(&saved["max_angle"]);
+    assert!(((axis.x as f64 / 0.26).hypot(axis.y as f64 / y) - 1.).abs() < 1e-5);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+    let mid = center + (handle-center)*0.68;
+    assert!(frame(vec![egui::Event::PointerMoved(mid)]).1.distance(mid) < 0.1);
+    let end = center + (handle-center)*0.60;
+    assert!(frame(vec![egui::Event::PointerMoved(end), button(end,false)]).1.distance(end) < 0.1);
+    assert!((number(&d["horizontal_max_angle"]) - 0.26*0.60).abs() < 1e-5);
+    assert!((number(&d["forward_max_angle"]) - y*0.60).abs() < 1e-5);
  }
  #[test] fn target_triangle_mirrors_only_horizontal_rotation_and_preserves_lean_axes() {
   for degrees in [-90_f64,0.,90.,180.] {

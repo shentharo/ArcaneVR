@@ -75,6 +75,8 @@ jobs:
         working-directory: slime-locomotion/bevy-test-room
         run: |
           rustup toolchain install 1.95.0 --profile minimal
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Test Room tests failed.' }
           cargo build --release --locked
       - name: Build
         if: steps.plan.outputs.skip != 'true'

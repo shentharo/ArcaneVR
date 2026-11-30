@@ -166,17 +166,19 @@ impl Settings {
         let j = &self.jump;
         let c = &self.crouch;
         let t = &self.turn;
+        let max_x = d.horizontal_max_angle.unwrap_or(d.max_angle);
+        let max_y = d.forward_max_angle.unwrap_or(d.max_angle);
+        let dead_x = d.left_deadzone.unwrap_or(d.deadzone).max(d.right_deadzone.unwrap_or(d.deadzone));
+        let dead_y = d.forward_deadzone.unwrap_or(d.deadzone)
+            .max(d.backward_deadzone.unwrap_or(d.deadzone * d.backward_deadzone_multiplier));
         if !bounded(d.deadzone, 0., 1.5)
             || !bounded(d.max_angle, 0.01, 3.14)
-            || d.deadzone >= d.max_angle
-            || d.horizontal_max_angle.is_some_and(|v| !bounded(v, 0.01, 3.14) || v <= d.deadzone)
-            || d.forward_max_angle.is_some_and(|v| !bounded(v, 0.01, 3.14) || v <= d.deadzone * d.backward_deadzone_multiplier)
+            || !bounded(max_x, 0.01, 3.14) || !bounded(max_y, 0.01, 3.14)
             || !bounded(d.forward_offset, -1.5, 1.5)
             || !bounded(d.smoothing_ms, 0., 2000.)
-            || d.forward_deadzone.is_some_and(|v| !bounded(v,0.,1.5) || v>=d.forward_max_angle.unwrap_or(d.max_angle))
-            || d.backward_deadzone.is_some_and(|v| !bounded(v,0.,1.5) || v>=d.forward_max_angle.unwrap_or(d.max_angle))
-            || d.left_deadzone.is_some_and(|v| !bounded(v,0.,1.5) || v>=d.horizontal_max_angle.unwrap_or(d.max_angle))
-            || d.right_deadzone.is_some_and(|v| !bounded(v,0.,1.5) || v>=d.horizontal_max_angle.unwrap_or(d.max_angle))
+            || dead_x >= max_x || dead_y >= max_y
+            || [d.forward_deadzone, d.backward_deadzone, d.left_deadzone, d.right_deadzone]
+                .into_iter().flatten().any(|value| !bounded(value, 0., 1.5))
             || d.sprint_angle.is_some_and(|v| !bounded(v,0.01,3.14) || v<d.forward_max_angle.unwrap_or(d.max_angle).max(d.horizontal_max_angle.unwrap_or(d.max_angle)))
             || !bounded(d.exponent, 0.1, 5.)
             || !sign(d.pitch_sign)
@@ -185,7 +187,7 @@ impl Settings {
             || !["yaw", "pitch", "roll", "-yaw", "-pitch", "-roll"].contains(&d.roll_axis.as_str())
             || !bounded(d.decouple_strength, 0., 1.)
             || !bounded(d.max_output, 0.05, 1.)
-            || !bounded(d.backward_deadzone_multiplier,1.,3.) || d.deadzone*d.backward_deadzone_multiplier>=d.max_angle
+            || !bounded(d.backward_deadzone_multiplier,1.,3.)
             || d.learned_right.is_some_and(|v|v.iter().any(|x|!x.is_finite()) || (v.iter().map(|x|x*x).sum::<f64>()-1.).abs()>0.01)
             || d.learned_forward.is_some_and(|v|v.iter().any(|x|!x.is_finite()) || (v.iter().map(|x|x*x).sum::<f64>()-1.).abs()>0.01)
         {
@@ -969,6 +971,19 @@ mod tests {
                 seen: t,
             }),
         }
+    }
+    #[test]
+    fn small_full_speed_uses_the_effective_directional_deadzones() {
+        let mut s = Settings::default();
+        s.direction.deadzone = 0.1;
+        s.direction.max_angle = 0.05;
+        s.direction.forward_deadzone = Some(0.0325);
+        s.direction.backward_deadzone = Some(0.0325);
+        s.direction.left_deadzone = Some(0.0325);
+        s.direction.right_deadzone = Some(0.0325);
+        assert!(s.validate().is_ok());
+        s.direction.backward_deadzone = None;
+        assert!(s.validate().is_err());
     }
     #[test]
     fn heading_strafe_is_explicit_persisted_and_strict() {
