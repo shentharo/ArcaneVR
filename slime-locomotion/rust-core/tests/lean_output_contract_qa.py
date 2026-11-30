@@ -21,12 +21,19 @@ cfg['mounting_calibration'] = {'learned_identity': '02:00:00:00:00:01:0'}
 cfg['auto_add'] = False
 cfg['step_input'] = 'off'
 cfg['movement_engine'] = 'body_tilt'
-cfg['actions']['direction']['smoothing_ms'] = 0
+cfg['sensor_layout'] = {'count': 1}
+cfg['actions']['direction'].update(enabled=True, forward_only=False, smoothing_ms=0,
+    learned_forward=[1.,0.,0.], learned_right=[0.,1.,0.], forward_offset=0.,
+    deadzone=.05, forward_deadzone=.05, backward_deadzone=.05, left_deadzone=.05, right_deadzone=.05,
+    max_angle=.4, horizontal_max_angle=.4, forward_max_angle=.4, max_output=1., exponent=1.,
+    sprint_full_forward=False, sprint_angle=.6)
+for name in ('jump', 'crouch', 'turn'):
+    cfg['actions'][name]['enabled'] = False
 cfg['actions']['direction']['decouple'] = True
 cfg['actions']['direction']['strafe_enabled'] = True
 # Known test mounting: physical direction assignments never come from user's live flips.
 cfg['actions']['direction']['pitch_sign'] = -1.
-cfg['actions']['direction']['roll_sign'] = -1.
+cfg['actions']['direction']['roll_sign'] = 1.
 cfg['mounting_calibration']['devices'] = {}
 
 config = OUT / 'isolated-direction-config.json'
@@ -88,8 +95,8 @@ def close_owned_window(pid):
 
 with (OUT / 'isolated-app.log').open('w') as log:
     app=subprocess.Popen([os.environ.get('ARCANEVR_QA_EXE',str(ROOT/'VRCraft.exe')),'--config',str(config),
-        '--http-port','18825','--tracker-port','16969','--nexus-port','13500',
-        '--steam-port','19741','--qa-page','test'],cwd=ROOT,env=env,stdout=log,stderr=log)
+        '--http-port','18825','--tracker-port','16969','--tracker-bind','127.0.0.1','--nexus-port','13500',
+        '--steam-port','19741','--qa-page','test-preview'],cwd=ROOT,env=env,stdout=log,stderr=log)
     try:
         deadline=time.monotonic()+15
         while True:
@@ -100,7 +107,7 @@ with (OUT / 'isolated-app.log').open('w') as log:
                 time.sleep(.1)
         send(3,bytes(28)+bytes([3])+b'0.7'+bytes([2,0,0,0,0,1])+b'\0',hello=True)
         worker=threading.Thread(target=stream,daemon=True);worker.start()
-        time.sleep(.4);command({'command':'calibrate'})
+        time.sleep(2.5);command({'command':'calibrate'});time.sleep(.5)
         c,s=math.cos(.18),math.sin(.18)
         checks=[]
         for name,q,axis,sign in [('forward',[c,-s,0.,0.],1,1),

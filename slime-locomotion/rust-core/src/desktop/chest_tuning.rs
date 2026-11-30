@@ -409,6 +409,8 @@ impl ChestTuning {
   assert_eq!(settings["direction"]["pitch_axis"],"-pitch");
   assert!(arcane_bridge_core::actions::Settings::from_json(&settings).is_ok());
   settings["direction"]["deadzone"]=json!(0.3);settings["direction"]["backward_deadzone_multiplier"]=json!(2.0);
+  assert!(arcane_bridge_core::actions::Settings::from_json(&settings).is_ok());
+  settings["direction"]["backward_deadzone"]=Value::Null;
   assert!(arcane_bridge_core::actions::Settings::from_json(&settings).is_err());
  }
 }
