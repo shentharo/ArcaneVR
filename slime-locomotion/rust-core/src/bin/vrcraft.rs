@@ -617,7 +617,7 @@ impl eframe::App for ArcaneVR {
                                 ui.small("Head yaw is not available in this view.");
                                 ui.add_space(10.);
                                 ui.label(egui::RichText::new("Output monitor").strong().color(pages::ORANGE));
-                                let travel = s["actions"]["preview"]["travel_xy"].as_array();
+                                let travel = s["game_output_preview"]["travel_xy"].as_array();
                                 for (index, name) in [(0, "Stick X"), (1, "Stick Y")] {
                                     let value = travel.and_then(|v| v.get(index)).and_then(|v| v.as_f64()).unwrap_or(0.).clamp(-1., 1.) as f32;
                                     ui.horizontal(|ui| {
@@ -636,7 +636,7 @@ impl eframe::App for ArcaneVR {
                                 ui.small("Direction preview · game output remains separately controlled.");
                             }
                         } else {
-                            pages::xy(ui, s, ui.available_width().min(360.));
+                            pages::xy(ui, &s["game_output_preview"]["travel_xy"], ui.available_width().min(360.));
                         }
                     });
                 });
@@ -735,7 +735,7 @@ impl eframe::App for ArcaneVR {
                         let speed=axes[0].as_f64().unwrap_or(0.).hypot(axes[1].as_f64().unwrap_or(0.)) * if sprint {1.2}else{1.};
                         ui.label(format!("Detected walking effort: {:.0}%",s["walking_effort"].as_f64().unwrap_or(0.)*100.));
                         ui.label(format!("{}: {:.0}%",if sprint {"Test movement · sprint"}else{"Test movement"},speed*100.));
-                        ui.add(egui::ProgressBar::new((speed/1.2) as f32));
+                        ui.add(egui::ProgressBar::new(speed.min(1.) as f32));
                         ui.small("100% = full walking speed. Sprint: exceed 120% walking effort OR the lean Sprint ring. Enable Sprint in Direction.");
 
                     } else if let Some(command)=self.locomotion_panel.show_steps(ui,s,status.online,busy){self.walking=false;self.send(json!({"command":"stop"}));self.send(command);}

@@ -370,9 +370,7 @@ impl ActionPages {
                     } else {
                         "travel_xy"
                     };
-                    let mut visual = state.clone();
-                    visual["direction"]["preview_xy"] = preview[key].clone();
-                    pages::xy(ui, &visual, ui.available_width().min(360.));
+                    pages::xy(ui, &preview[key], ui.available_width().min(360.));
                 } else {
                     let pressed = preview[if page == Page::Jump {
                         "jump_pressed"

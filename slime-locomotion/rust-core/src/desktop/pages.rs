@@ -97,7 +97,7 @@ pub fn warning(ui: &mut egui::Ui, state: &Value) {
         );
     }
 }
-pub fn xy(ui: &mut egui::Ui, state: &Value, side: f32) {
+pub fn xy(ui: &mut egui::Ui, axes: &Value, side: f32) {
     let side = side.clamp(130., 440.);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
     let p = ui.painter_at(rect);
@@ -115,27 +115,8 @@ pub fn xy(ui: &mut egui::Ui, state: &Value, side: f32) {
         [c - egui::vec2(0., r), c + egui::vec2(0., r)],
         Stroke::new(1., Color32::from_rgb(68, 80, 97)),
     );
-    let speed = number(&state["locomotion"]["preview"]["speed"]).clamp(0., 1.);
-    let heading = number(&state["heading"]);
-    let output = state["direction"]["preview_xy"].as_array().or_else(|| {
-        if state["movement_engine"] == "body_tilt" || state["movement_engine"] == "body_tilt_steps"
-        {
-            state["actions"]["preview"]["travel_xy"].as_array()
-        } else {
-            None
-        }
-    });
-    let x = output
-        .and_then(|a| a.first())
-        .map(number)
-        .unwrap_or(heading.sin() * speed);
-    let y = output
-        .and_then(|a| a.get(1))
-        .map(number)
-        .unwrap_or(heading.cos() * speed);
-    let tilt_mode=state["movement_engine"]=="body_tilt";
-    let cap=number(&state["actions"]["settings"]["direction"]["max_output"]).max(0.05);
-    let (x,y)=if tilt_mode {(x/cap,y/cap)}else{(x,y)};
+    let x = number(&axes[0]);
+    let y = number(&axes[1]);
     let point = c + egui::vec2(x.clamp(-1., 1.) * r, -y.clamp(-1., 1.) * r);
     p.line_segment([c, point], Stroke::new(2., ORANGE));
     p.circle_filled(point, 7., ORANGE);
@@ -280,12 +261,12 @@ pub fn main_page(
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 card(ui, "Movement Visualizer", |ui| {
-                    ui.label(RichText::new(if state["movement_engine"]=="body_tilt" {"Lean response (normalised); game output is capped separately"}else{"Chest direction + detector preview"}).color(MUTED));
+                    ui.label(RichText::new("Movement output · outer ring is 100% stick").color(MUTED));
                     if state["movement_engine"]=="body_tilt" {
                         ui.label("Use Sensor calibration in the test room to learn and save all directions.");
                         if ui.add_enabled(online&&!busy,egui::Button::new("Open sensor setup in test room")).clicked(){actions.push(Action::Navigate(Page::TestRoom));}
                     }
-                    xy(ui, state, (ui.available_width() - 8.).min(390.));
+                    xy(ui, &state["game_output_preview"]["travel_xy"], (ui.available_width() - 8.).min(390.));
                     ui.add_space(14.);
                     if ui
                         .add_enabled(

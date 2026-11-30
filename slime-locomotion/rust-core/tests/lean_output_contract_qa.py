@@ -159,6 +159,21 @@ with (OUT / 'isolated-app.log').open('w') as log:
             assert not v['armed']
         checks.append({'rings':'deadzone zero, midpoint half, full speed, sprint threshold verified'})
         pose=[1.,0.,0.,0.];time.sleep(.3)
+        # At the same forward angle, the configured output cap must halve both
+        # the final axes and the travelling character's actual ground speed.
+        settings['direction'].update(max_output=.5, sprint_full_forward=False)
+        command({'command':'actions_settings','settings':settings})
+        pose=[math.cos(.2),-math.sin(.2),0.,0.]; time.sleep(.6)
+        assert abs(state()['game_output_preview']['travel_xy'][1]-.5)<.015
+        latest=json.loads((OUT/'series.jsonl').read_text().splitlines()[-1])
+        assert abs(latest['speed_mps']-2.)<.02 and latest['clip']=='Walk_Loop', latest
+        settings['direction']['max_output']=1.
+        command({'command':'actions_settings','settings':settings})
+        time.sleep(.6)
+        latest=json.loads((OUT/'series.jsonl').read_text().splitlines()[-1])
+        assert abs(latest['speed_mps']-4.)<.02 and latest['clip']=='Sprint_Loop', latest
+        checks.append({'half_output_mps':2., 'full_output_mps':latest['speed_mps'], 'full_output_clip':latest['clip']})
+        pose=[1.,0.,0.,0.];time.sleep(.3)
         # Rotation in place must not turn into lean translation.
         for i in range(121):
             a=math.pi*i/120
